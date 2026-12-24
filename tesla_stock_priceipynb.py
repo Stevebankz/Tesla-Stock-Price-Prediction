@@ -14,7 +14,6 @@ import matplotlib.pyplot as plt
 import seaborn as sns  # Renamed seaborn to sns for brevity
 
 # Import machine learning modules
-from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import LogisticRegression
 from sklearn.svm import SVC
@@ -44,7 +43,7 @@ df.info()
 plt.figure(figsize=(10, 6))
 
 # Plotting the 'Close' column from the DataFrame with a unique color and linestyle
-plt.plot(df['Close'], color='magenta', linestyle='--', linewidth=2)
+plt.plot(pd.to_datetime(df['Date']), df['Close'], color='magenta', linestyle='--', linewidth=2)
 
 # Adding title to the plot with a unique font style
 plt.title('Tesla Closing Price Trend', fontsize=18, fontweight='bold', color='navy')
@@ -128,8 +127,11 @@ df['open-close'] = df['Open'] - df['Close']
 df['low-high'] = df['Low'] - df['High']
 df['target'] = np.where(df['Close'].shift(-1) > df['Close'], 1, 0)
 
+# The last day has no "next day", so its target is unknown and the row is dropped
+df = df.iloc[:-1]
+
 # Data
-target_counts = df['target'].value_counts().values
+target_counts = df['target'].value_counts().sort_index().values
 
 # Customizing colors
 colors = ['#ff9999', '#66b3ff']
@@ -156,13 +158,18 @@ plt.show()
 features = df[['open-close', 'low-high', 'is_quarter_end']]
 target = df['target']
 
-# Scaling the features using StandardScaler
-scaler = StandardScaler()
-features = scaler.fit_transform(features)
+# Splitting by time: train on the first 90% of days, validate on the most recent 10%.
+# A random split would mix future days into the training data.
+split = int(len(df) * 0.9)
+X_train, X_valid = features.iloc[:split], features.iloc[split:]
+Y_train, Y_valid = target.iloc[:split], target.iloc[split:]
+print('Training days:  ', df['Date'].iloc[0], 'to', df['Date'].iloc[split - 1])
+print('Validation days:', df['Date'].iloc[split], 'to', df['Date'].iloc[-1])
 
-# Splitting the dataset into training and validation sets
-X_train, X_valid, Y_train, Y_valid = train_test_split(
-    features, target, test_size=0.1, random_state=2022)
+# Scaling the features. The scaler learns from the training days only.
+scaler = StandardScaler()
+X_train = scaler.fit_transform(X_train)
+X_valid = scaler.transform(X_valid)
 
 # Printing the shapes of the training and validation sets
 print(X_train.shape, X_valid.shape)
@@ -173,11 +180,12 @@ from xgboost import XGBClassifier  # Importing XGBoost Classifier
 from sklearn import metrics  # Importing metrics for evaluation
 
 # Defining the list of models
-models = [LogisticRegression(), SVC(kernel='poly', probability=True), XGBClassifier()]
+models = [LogisticRegression(), SVC(kernel='poly', probability=True, random_state=2022), XGBClassifier(random_state=2022)]
 
-# Training the models and evaluating performance
+# Training the models and evaluating performance.
+# ROC AUC: 0.5 is random guessing, 1.0 is perfect.
 for model in models:
     model.fit(X_train, Y_train)
-    print(f'{model} : ')
-    print('Training Accuracy : ', metrics.roc_auc_score(Y_train, model.predict_proba(X_train)[:,1]))
-    print('Validation Accuracy : ', metrics.roc_auc_score(Y_valid, model.predict_proba(X_valid)[:,1]))
+    print(f'{type(model).__name__} : ')
+    print('Training ROC AUC   : ', metrics.roc_auc_score(Y_train, model.predict_proba(X_train)[:,1]))
+    print('Validation ROC AUC : ', metrics.roc_auc_score(Y_valid, model.predict_proba(X_valid)[:,1]))
